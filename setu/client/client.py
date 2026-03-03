@@ -267,6 +267,18 @@ class Client:
         self._client.wait_for_copy(copy_op_id)
         logger.debug("Copy operation %d completed", copy_op_id)
 
+    def wait_all(self, copy_op_ids: List[CopyOperationId]) -> None:
+        """
+        Wait for all copy operations to complete in a single ZMQ round-trip.
+
+        Args:
+            copy_op_ids: List of copy operation IDs to wait on.
+        """
+        if not copy_op_ids:
+            return
+        self._client.wait_for_all_copies(copy_op_ids)
+        logger.debug("All %d copy operations completed", len(copy_op_ids))
+
     def _get_tensor_shard(self, shard_ref: TensorShardRef) -> TensorShard:
         """Get a cached TensorShard, or fetch and cache on first access.
 

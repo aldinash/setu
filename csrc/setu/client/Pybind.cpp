@@ -58,6 +58,9 @@ void InitClientPybindClass(py::module_& m) {
            "Submit a pull operation and return an operation ID")
       .def("wait_for_copy", &Client::WaitForCopy, py::arg("copy_op_id"),
            "Wait for a copy operation to complete")
+      .def("wait_for_all_copies", &Client::WaitForAllCopies,
+           py::arg("copy_op_ids"),
+           "Wait for all copy operations to complete in a single round-trip")
       .def("wait_for_shard_allocation", &Client::WaitForShardAllocation,
            py::arg("shard_id"), "Wait for a tensor shard to be allocated")
       .def(

@@ -68,6 +68,8 @@ class Client {
 
   void WaitForCopy(CopyOperationId copy_op_id);
 
+  void WaitForAllCopies(std::vector<CopyOperationId> copy_op_ids);
+
   void WaitForShardAllocation(ShardId shard_id);
 
   GetTensorHandleResponse GetTensorHandle(const TensorShardRef& shard_ref);

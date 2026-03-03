@@ -44,6 +44,7 @@ def _source_body(
     n_copy_rounds,
     blocking,
     hints=None,
+    use_wait_all=False,
 ):
     """Register a source shard, fill with init_value, then run N copy rounds.
 
@@ -139,8 +140,12 @@ def _source_body(
             for round_i in range(n_copy_rounds):
                 op_ids.append(_submit_source_copy())
                 logger.debug("%s: round %d, submitted (non-blocking)", tag, round_i)
-        for op_id in op_ids:
-            client.wait(op_id)
+        if op_ids:
+            if use_wait_all:
+                client.wait_all(op_ids)
+            else:
+                for op_id in op_ids:
+                    client.wait(op_id)
         total_elapsed = time.monotonic() - t_all
         barrier.wait()  # all ranks done
         per_round = total_elapsed / n_copy_rounds if n_copy_rounds > 0 else 0.0
@@ -171,6 +176,7 @@ def _dest_body(
     n_copy_rounds,
     blocking,
     hints=None,
+    use_wait_all=False,
 ):
     """Register a dest shard, then run N copy rounds with verification on the last.
 
@@ -243,8 +249,12 @@ def _dest_body(
         t_all = time.monotonic()
         op_ids = [_submit_dest_copy() for round_i in range(n_copy_rounds)]
         logger.debug("%s: submitted %d %s ops (non-blocking)", tag, n_copy_rounds, copy_mode.value)
-        for op_id in op_ids:
-            client.wait(op_id)
+        if op_ids:
+            if use_wait_all:
+                client.wait_all(op_ids)
+            else:
+                for op_id in op_ids:
+                    client.wait(op_id)
         total_elapsed = time.monotonic() - t_all
         barrier.wait()  # all ranks done
         per_round = total_elapsed / n_copy_rounds if n_copy_rounds > 0 else 0.0
@@ -340,6 +350,7 @@ def run_experiment(
     n_copy_rounds: int = 1,
     n_warmup_rounds: int = 0,
     blocking: bool = True,
+    use_wait_all: bool = False,
     metrics_http_url: str = "",
     hints: Optional[List] = None,
 ) -> ExperimentResult:
@@ -443,6 +454,7 @@ def run_experiment(
                 n_copy_rounds=n_copy_rounds,
                 blocking=blocking,
                 hints=hints,
+                use_wait_all=use_wait_all,
             )
             handles.append(backend.spawn_client(cluster_info, participant, body))
             rank += 1
@@ -461,6 +473,7 @@ def run_experiment(
                 n_copy_rounds=n_copy_rounds,
                 blocking=blocking,
                 hints=hints,
+                use_wait_all=use_wait_all,
             )
             handles.append(backend.spawn_client(cluster_info, participant, body))
             rank += 1

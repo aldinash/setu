@@ -72,6 +72,7 @@ using setu::commons::messages::RegisterTensorShardRequest;
 using setu::commons::messages::SubmitCopyRequest;
 using setu::commons::messages::SubmitCopyResponse;
 using setu::commons::messages::SubmitPullRequest;
+using setu::commons::messages::WaitForAllCopiesRequest;
 using setu::commons::messages::WaitForCopyRequest;
 using setu::commons::messages::WaitForCopyResponse;
 using setu::commons::messages::WaitForShardAllocationRequest;
@@ -354,6 +355,8 @@ void NodeAgent::Handler::HandleClientMessage(const Identity& client_identity,
           HandleSubmitPullRequest(client_identity, msg);
         } else if constexpr (std::is_same_v<T, WaitForCopyRequest>) {
           HandleWaitForCopyRequest(client_identity, msg);
+        } else if constexpr (std::is_same_v<T, WaitForAllCopiesRequest>) {
+          HandleWaitForAllCopiesRequest(client_identity, msg);
         } else if constexpr (std::is_same_v<T, GetTensorHandleRequest>) {
           HandleGetTensorHandleRequest(client_identity, msg);
         } else if constexpr (std::is_same_v<T, WaitForShardAllocationRequest>) {
@@ -461,6 +464,30 @@ void NodeAgent::Handler::HandleWaitForCopyRequest(
     Comm::Send<WaitForCopyResponse>(client_socket_, *immediate, response);
   }
   // Otherwise: stored as pending, will be released on Resolve
+}
+
+void NodeAgent::Handler::HandleWaitForAllCopiesRequest(
+    const Identity& client_identity, const WaitForAllCopiesRequest& request) {
+  for (const auto& op_id : request.copy_operation_ids) {
+    if (!pending_copies_.IsBlockerRegistered(op_id)) {
+      LOG_ERROR("WaitForAllCopies: unknown copy_operation_id: {}", op_id);
+      WaitForCopyResponse response(RequestId{}, ErrorCode::kInvalidArguments);
+      Comm::Send<WaitForCopyResponse>(client_socket_, client_identity, response);
+      return;
+    }
+  }
+
+  std::set<CopyOperationId> blocker_set(request.copy_operation_ids.begin(),
+                                         request.copy_operation_ids.end());
+  auto immediate =
+      pending_copies_.AddWaiter(Identity{client_identity}, std::move(blocker_set));
+
+  if (immediate.has_value()) {
+    // All already complete (late arrival)
+    WaitForCopyResponse response(RequestId{}, ErrorCode::kSuccess);
+    Comm::Send<WaitForCopyResponse>(client_socket_, *immediate, response);
+  }
+  // Otherwise: stored as pending, will be released when all ops resolve
 }
 
 void NodeAgent::Handler::HandleGetTensorHandleRequest(

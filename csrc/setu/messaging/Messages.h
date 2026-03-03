@@ -44,6 +44,7 @@
 #include "messaging/SubmitCopyRequest.h"
 #include "messaging/SubmitCopyResponse.h"
 #include "messaging/SubmitPullRequest.h"
+#include "messaging/WaitForAllCopiesRequest.h"
 #include "messaging/WaitForCopyRequest.h"
 #include "messaging/WaitForCopyResponse.h"
 #include "messaging/WaitForShardAllocationRequest.h"
@@ -54,9 +55,9 @@ namespace setu::commons::messages {
 /// @brief Requests from Client to NodeAgent.
 using ClientRequest =
     std::variant<RegisterTensorShardRequest, SubmitCopyRequest,
-                 SubmitPullRequest, WaitForCopyRequest, GetTensorHandleRequest,
-                 WaitForShardAllocationRequest, GetTensorSelectionRequest,
-                 DeregisterShardsRequest>;
+                 SubmitPullRequest, WaitForCopyRequest, WaitForAllCopiesRequest,
+                 GetTensorHandleRequest, WaitForShardAllocationRequest,
+                 GetTensorSelectionRequest, DeregisterShardsRequest>;
 
 /// @brief Requests from NodeAgent to Coordinator.
 using NodeAgentRequest =

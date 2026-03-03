@@ -172,6 +172,13 @@ def parse_args():
         "amortising control-plane overhead like nccl-test -C 0.",
     )
     parser.add_argument(
+        "--use-wait-all",
+        action="store_true",
+        default=False,
+        help="Use batched wait_all for non-blocking mode (single ZMQ "
+        "round-trip instead of per-op waits). Only affects --no-blocking.",
+    )
+    parser.add_argument(
         "--enable-metrics",
         action="store_true",
         default=False,
@@ -376,6 +383,8 @@ def main():
     print(f"Src: {args.src or 'all of node 0'}")
     print(f"Dst: {args.dst or 'all of node 0'}")
     blocking_str = "blocking" if args.blocking else "non-blocking"
+    if args.use_wait_all and not args.blocking:
+        blocking_str += " (wait_all)"
     print(
         f"Mode: {copy_mode.value}, rounds: {args.rounds} + {args.warmup_rounds} warmup, {blocking_str}"
     )
@@ -395,6 +404,7 @@ def main():
             n_copy_rounds=args.rounds,
             n_warmup_rounds=args.warmup_rounds,
             blocking=args.blocking,
+            use_wait_all=args.use_wait_all,
             metrics_http_url=cluster_info.metrics_http_url,
         )
         print(result.pretty_print())

@@ -76,6 +76,7 @@ using setu::commons::messages::RegisterTensorShardRequest;
 using setu::commons::messages::SubmitCopyRequest;
 using setu::commons::messages::SubmitCopyResponse;
 using setu::commons::messages::SubmitPullRequest;
+using setu::commons::messages::WaitForAllCopiesRequest;
 using setu::commons::messages::WaitForCopyRequest;
 using setu::commons::messages::WaitForCopyResponse;
 using setu::commons::messages::WaitForShardAllocationRequest;
@@ -157,6 +158,8 @@ class NodeAgent {
     // Local: handled entirely within NodeAgent
     void HandleWaitForCopyRequest(const Identity& client_identity,
                                   const WaitForCopyRequest& request);
+    void HandleWaitForAllCopiesRequest(const Identity& client_identity,
+                                       const WaitForAllCopiesRequest& request);
     void HandleGetTensorHandleRequest(const Identity& client_identity,
                                       const GetTensorHandleRequest& request);
     void HandleWaitForShardAllocationRequest(
