@@ -45,8 +45,10 @@
 #include "messaging/SubmitCopyResponse.h"
 #include "messaging/SubmitPullRequest.h"
 #include "messaging/WaitForAllCopiesRequest.h"
+#include "messaging/WaitForAllLocalCopiesRequest.h"
 #include "messaging/WaitForCopyRequest.h"
 #include "messaging/WaitForCopyResponse.h"
+#include "messaging/WaitForLocalCopyRequest.h"
 #include "messaging/WaitForShardAllocationRequest.h"
 #include "messaging/WaitForShardAllocationResponse.h"
 //==============================================================================
@@ -57,7 +59,8 @@ using ClientRequest =
     std::variant<RegisterTensorShardRequest, SubmitCopyRequest,
                  SubmitPullRequest, WaitForCopyRequest, WaitForAllCopiesRequest,
                  GetTensorHandleRequest, WaitForShardAllocationRequest,
-                 GetTensorSelectionRequest, DeregisterShardsRequest>;
+                 GetTensorSelectionRequest, DeregisterShardsRequest,
+                 WaitForLocalCopyRequest, WaitForAllLocalCopiesRequest>;
 
 /// @brief Requests from NodeAgent to Coordinator.
 using NodeAgentRequest =

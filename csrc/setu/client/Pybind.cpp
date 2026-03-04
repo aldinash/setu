@@ -61,6 +61,12 @@ void InitClientPybindClass(py::module_& m) {
       .def("wait_for_all_copies", &Client::WaitForAllCopies,
            py::arg("copy_op_ids"),
            "Wait for all copy operations to complete in a single round-trip")
+      .def("wait_for_local_copy", &Client::WaitForLocalCopy,
+           py::arg("copy_op_id"),
+           "Wait for local execution of a copy operation to complete")
+      .def("wait_for_all_local_copies", &Client::WaitForAllLocalCopies,
+           py::arg("copy_op_ids"),
+           "Wait for local execution of all copy operations to complete")
       .def("wait_for_shard_allocation", &Client::WaitForShardAllocation,
            py::arg("shard_id"), "Wait for a tensor shard to be allocated")
       .def(

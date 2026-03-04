@@ -179,6 +179,14 @@ def parse_args():
         "round-trip instead of per-op waits). Only affects --no-blocking.",
     )
     parser.add_argument(
+        "--use-wait-local",
+        action="store_true",
+        default=False,
+        help="Use wait_local instead of wait: unblocks clients as soon as "
+        "the local NodeAgent finishes, without waiting for the coordinator's "
+        "global barrier.",
+    )
+    parser.add_argument(
         "--enable-metrics",
         action="store_true",
         default=False,
@@ -385,8 +393,10 @@ def main():
     blocking_str = "blocking" if args.blocking else "non-blocking"
     if args.use_wait_all and not args.blocking:
         blocking_str += " (wait_all)"
+    if args.use_wait_local:
+        blocking_str += " (wait_local)"
     print(
-        f"Mode: {copy_mode.value}, rounds: {args.rounds} + {args.warmup_rounds} warmup, {blocking_str}"
+        f"rounds: {args.rounds} + {args.warmup_rounds} warmup, {blocking_str}"
     )
     print()
 
@@ -405,6 +415,7 @@ def main():
             n_warmup_rounds=args.warmup_rounds,
             blocking=args.blocking,
             use_wait_all=args.use_wait_all,
+            use_wait_local=args.use_wait_local,
             metrics_http_url=cluster_info.metrics_http_url,
         )
         print(result.pretty_print())

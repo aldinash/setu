@@ -37,8 +37,10 @@ using setu::commons::messages::SubmitCopyRequest;
 using setu::commons::messages::SubmitCopyResponse;
 using setu::commons::messages::SubmitPullRequest;
 using setu::commons::messages::WaitForAllCopiesRequest;
+using setu::commons::messages::WaitForAllLocalCopiesRequest;
 using setu::commons::messages::WaitForCopyRequest;
 using setu::commons::messages::WaitForCopyResponse;
+using setu::commons::messages::WaitForLocalCopyRequest;
 using setu::commons::messages::WaitForShardAllocationRequest;
 using setu::commons::messages::WaitForShardAllocationResponse;
 using setu::commons::utils::Comm;
@@ -258,6 +260,34 @@ void Client::WaitForAllCopies(std::vector<CopyOperationId> copy_op_ids) {
 
   LOG_DEBUG(
       "Client finished waiting for all copy operations with error code: {}",
+      response.error_code);
+}
+
+void Client::WaitForLocalCopy(CopyOperationId copy_op_id) {
+  ClientRequest request = WaitForLocalCopyRequest(copy_op_id);
+  Comm::Send(request_socket_, request);
+
+  auto response = Comm::Recv<WaitForCopyResponse>(request_socket_);
+
+  LOG_DEBUG(
+      "Client finished waiting for local copy operation ID: {} with error "
+      "code: {}",
+      copy_op_id, response.error_code);
+}
+
+void Client::WaitForAllLocalCopies(std::vector<CopyOperationId> copy_op_ids) {
+  ASSERT_VALID_ARGUMENTS(!copy_op_ids.empty(),
+                         "copy_op_ids cannot be empty");
+
+  ClientRequest request =
+      WaitForAllLocalCopiesRequest(std::move(copy_op_ids));
+  Comm::Send(request_socket_, request);
+
+  auto response = Comm::Recv<WaitForCopyResponse>(request_socket_);
+
+  LOG_DEBUG(
+      "Client finished waiting for all local copy operations with error "
+      "code: {}",
       response.error_code);
 }
 

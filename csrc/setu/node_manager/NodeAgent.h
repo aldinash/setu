@@ -77,8 +77,10 @@ using setu::commons::messages::SubmitCopyRequest;
 using setu::commons::messages::SubmitCopyResponse;
 using setu::commons::messages::SubmitPullRequest;
 using setu::commons::messages::WaitForAllCopiesRequest;
+using setu::commons::messages::WaitForAllLocalCopiesRequest;
 using setu::commons::messages::WaitForCopyRequest;
 using setu::commons::messages::WaitForCopyResponse;
+using setu::commons::messages::WaitForLocalCopyRequest;
 using setu::commons::messages::WaitForShardAllocationRequest;
 using setu::commons::messages::WaitForShardAllocationResponse;
 using setu::commons::utils::ZmqContextPtr;
@@ -127,7 +129,8 @@ class NodeAgent {
             std::string lock_base_dir,
             std::unordered_map<setu::planner::Participant,
                                setu::planner::RegisterSet>
-                register_sets);
+                register_sets,
+            std::string local_done_endpoint);
     ~Handler();
 
     void Start();
@@ -162,6 +165,11 @@ class NodeAgent {
                                        const WaitForAllCopiesRequest& request);
     void HandleGetTensorHandleRequest(const Identity& client_identity,
                                       const GetTensorHandleRequest& request);
+    void HandleWaitForLocalCopyRequest(const Identity& client_identity,
+                                       const WaitForLocalCopyRequest& request);
+    void HandleWaitForAllLocalCopiesRequest(
+        const Identity& client_identity,
+        const WaitForAllLocalCopiesRequest& request);
     void HandleWaitForShardAllocationRequest(
         const Identity& client_identity,
         const WaitForShardAllocationRequest& request);
@@ -172,6 +180,7 @@ class NodeAgent {
                                        const DeregisterShardsRequest& request);
 
     // Async coordinator message handlers (received on DEALER socket)
+    void DrainLocalCompletions();
     void HandleAllocateTensorRequest(const AllocateTensorRequest& request);
     void HandleDeregisterShardsResponse(
         const DeregisterShardsResponse& response);
@@ -189,8 +198,9 @@ class NodeAgent {
     Queue<std::pair<CopyOperationId, Plan>>& executor_queue_;
 
     ZmqSocketPtr client_socket_;
-    ZmqSocketPtr sync_socket_;   // REQ socket for sync request-response
-    ZmqSocketPtr async_socket_;  // DEALER socket for async send/receive
+    ZmqSocketPtr sync_socket_;       // REQ socket for sync request-response
+    ZmqSocketPtr async_socket_;      // DEALER socket for async send/receive
+    ZmqSocketPtr local_done_socket_; // PAIR socket for Executor local-done
 
     std::thread thread_;
     std::atomic<bool> running_{false};
@@ -204,6 +214,11 @@ class NodeAgent {
     setu::commons::utils::PendingOperations<Identity, CopyOperationId>
         pending_copies_;
 
+    // Tracks pending local copy operations: resolved when the local Executor
+    // finishes its workers (before the coordinator global barrier).
+    setu::commons::utils::PendingOperations<Identity, CopyOperationId>
+        pending_local_copies_;
+
     // Tracks pending shard allocations: N clients (waiters) on 1 shard
     // (blocker). WaiterId=Identity, BlockerId=ShardId, Payload=void.
     setu::commons::utils::PendingOperations<Identity, ShardId>
@@ -214,7 +229,8 @@ class NodeAgent {
     TensorShardMetadataMap tensor_shard_metadata_map_;
     TensorSpecMap tensor_spec_cache_;
     TensorShardsConcurrentMap& shard_id_to_tensor_;
-    std::string lock_base_dir_;  ///< Directory for file-based locks (IPC)
+    std::string lock_base_dir_;          ///< Directory for file-based locks (IPC)
+    std::string local_done_endpoint_;    ///< inproc endpoint for Executor local-done
 
     /// Per-device register sets to send to coordinator during onboarding.
     std::unordered_map<setu::planner::Participant, setu::planner::RegisterSet>
@@ -237,7 +253,8 @@ class NodeAgent {
              const std::vector<Device>& devices,
              Queue<std::pair<CopyOperationId, Plan>>& executor_queue,
              TensorShardsConcurrentMap const& shard_id_to_tensor,
-             RegisterResolver register_resolver);
+             RegisterResolver register_resolver,
+             std::string local_done_endpoint);
     ~Executor();
 
     void Start();
@@ -255,13 +272,15 @@ class NodeAgent {
     std::vector<Device> devices_;
     Queue<std::pair<CopyOperationId, Plan>>& executor_queue_;
 
-    ZmqSocketPtr async_socket_;  // DEALER socket for async send to coordinator
+    ZmqSocketPtr async_socket_;      // DEALER socket for async send to coordinator
+    ZmqSocketPtr local_done_socket_; // PAIR socket for notifying Handler
     std::unordered_map<DeviceRank, ZmqSocketPtr> worker_sockets_;
 
     std::thread thread_;
     std::atomic<bool> running_{false};
     TensorShardsConcurrentMap const& shard_id_to_tensor_;
     RegisterResolver register_resolver_;
+    std::string local_done_endpoint_;
   };
 
   NodeId node_id_;

@@ -45,6 +45,7 @@ def _source_body(
     blocking,
     hints=None,
     use_wait_all=False,
+    use_wait_local=False,
 ):
     """Register a source shard, fill with init_value, then run N copy rounds.
 
@@ -92,6 +93,9 @@ def _source_body(
 
     barrier.wait()  # all registered
 
+    _wait = client.wait_local if use_wait_local else client.wait
+    _wait_all = client.wait_all_local if use_wait_local else client.wait_all
+
     def _submit_source_copy():
         src_selection = client.select(shard_spec.name)
         dst_selection = client.select(dst_name)
@@ -110,7 +114,7 @@ def _source_body(
         barrier.wait()  # round start
         t_round = time.monotonic()
         if copy_mode == CopyMode.COPY:
-            client.wait(_submit_source_copy())
+            _wait(_submit_source_copy())
         elapsed = time.monotonic() - t_round
         barrier.wait()  # round end
         warmup_times.append(elapsed)
@@ -125,7 +129,7 @@ def _source_body(
             if copy_mode == CopyMode.COPY:
                 op_id = _submit_source_copy()
                 logger.debug("%s: round %d, submitted copy op %s, waiting...", tag, round_i, op_id)
-                client.wait(op_id)
+                _wait(op_id)
             elapsed = time.monotonic() - t_round
             barrier.wait()  # round end
             round_times.append(elapsed)
@@ -142,10 +146,10 @@ def _source_body(
                 logger.debug("%s: round %d, submitted (non-blocking)", tag, round_i)
         if op_ids:
             if use_wait_all:
-                client.wait_all(op_ids)
+                _wait_all(op_ids)
             else:
                 for op_id in op_ids:
-                    client.wait(op_id)
+                    _wait(op_id)
         total_elapsed = time.monotonic() - t_all
         barrier.wait()  # all ranks done
         per_round = total_elapsed / n_copy_rounds if n_copy_rounds > 0 else 0.0
@@ -177,6 +181,7 @@ def _dest_body(
     blocking,
     hints=None,
     use_wait_all=False,
+    use_wait_local=False,
 ):
     """Register a dest shard, then run N copy rounds with verification on the last.
 
@@ -205,6 +210,9 @@ def _dest_body(
 
     barrier.wait()  # all registered
 
+    _wait = client.wait_local if use_wait_local else client.wait
+    _wait_all = client.wait_all_local if use_wait_local else client.wait_all
+
     def _submit_dest_copy():
         src_selection = client.select(src_name)
         dst_selection = client.select(shard_spec.name)
@@ -224,7 +232,7 @@ def _dest_body(
     for round_i in range(n_warmup_rounds):
         barrier.wait()  # round start
         t_round = time.monotonic()
-        client.wait(_submit_dest_copy())
+        _wait(_submit_dest_copy())
         elapsed = time.monotonic() - t_round
         barrier.wait()  # round end
         warmup_times.append(elapsed)
@@ -238,7 +246,7 @@ def _dest_body(
             t_round = time.monotonic()
             op_id = _submit_dest_copy()
             logger.debug("%s: round %d, submit %s op %s, waiting...", tag, round_i, copy_mode.value, op_id)
-            client.wait(op_id)
+            _wait(op_id)
             elapsed = time.monotonic() - t_round
             barrier.wait()  # round end
             round_times.append(elapsed)
@@ -251,10 +259,10 @@ def _dest_body(
         logger.debug("%s: submitted %d %s ops (non-blocking)", tag, n_copy_rounds, copy_mode.value)
         if op_ids:
             if use_wait_all:
-                client.wait_all(op_ids)
+                _wait_all(op_ids)
             else:
                 for op_id in op_ids:
-                    client.wait(op_id)
+                    _wait(op_id)
         total_elapsed = time.monotonic() - t_all
         barrier.wait()  # all ranks done
         per_round = total_elapsed / n_copy_rounds if n_copy_rounds > 0 else 0.0
@@ -341,8 +349,8 @@ def _collect_results(
 
 def run_experiment(
     cluster_info: ClusterInfo,
-    src: ShardedTensor,
-    dst: ShardedTensor,
+    src: Union[ShardedTensor, List[ShardedTensor]],
+    dst: Union[ShardedTensor, List[ShardedTensor]],
     copy_mode: CopyMode = CopyMode.PULL,
     init_value: float = 42.0,
     selections: Optional[Dict[str, DimSelection]] = None,
@@ -351,6 +359,7 @@ def run_experiment(
     n_warmup_rounds: int = 0,
     blocking: bool = True,
     use_wait_all: bool = False,
+    use_wait_local: bool = False,
     metrics_http_url: str = "",
     hints: Optional[List] = None,
 ) -> ExperimentResult:
@@ -361,8 +370,10 @@ def run_experiment(
 
     Args:
         cluster_info: A ClusterInfo describing the running cluster.
-        src: ShardedTensor describing the source.
-        dst: ShardedTensor describing the destination.
+        src: ShardedTensor or list of ShardedTensors describing the source(s).
+        dst: ShardedTensor or list of ShardedTensors describing the dest(s).
+            When lists are given (e.g. for bidirectional transfers), all pairs
+            share a single barrier so they run concurrently.
         copy_mode: PULL (one-sided) or COPY (two-sided).
         init_value: Value to fill source tensors with.
         selections: Optional dim name -> selection for partial copies.
@@ -381,17 +392,33 @@ def run_experiment(
 
     backend = backend_for(cluster_info)
 
-    src_shards = src.shards
-    dst_shards = dst.shards
+    # Normalize to lists for uniform handling (backward compatible).
+    src_list = src if isinstance(src, list) else [src]
+    dst_list = dst if isinstance(dst, list) else [dst]
+    assert len(src_list) == len(dst_list), (
+        f"src and dst must have the same number of tensor pairs, "
+        f"got {len(src_list)} vs {len(dst_list)}"
+    )
+
+    # Build flat spawn lists across all pairs.
+    src_spawn = []  # (participant, shard, dst_name)
+    dst_spawn = []  # (participant, shard, src_name)
+    shard_bytes = []
+
+    for s, d in zip(src_list, dst_list):
+        for participant, shard in zip(s.mesh.participants, s.shards):
+            src_spawn.append((participant, shard, d.name))
+        for participant, shard in zip(d.mesh.participants, d.shards):
+            dst_spawn.append((participant, shard, s.name))
+        shard_bytes.extend(s.shard_bytes)
+
     errors: List[str] = []
     handles = []
-
-    n_total = len(src_shards) + len(dst_shards)
-    shard_bytes = src.shard_bytes
+    n_total = len(src_spawn) + len(dst_spawn)
 
     logger.debug(
         "run_experiment: mode=%s init_value=%s selections=%s timeout=%s "
-        "n_copy_rounds=%d n_warmup_rounds=%d n_total_clients=%d",
+        "n_copy_rounds=%d n_warmup_rounds=%d n_total_clients=%d n_pairs=%d",
         copy_mode,
         init_value,
         selections,
@@ -399,73 +426,80 @@ def run_experiment(
         n_copy_rounds,
         n_warmup_rounds,
         n_total,
+        len(src_list),
     )
-    logger.debug(
-        "run_experiment: src tensor=%s shards=%d mesh_shape=%s partition=%s",
-        src.name,
-        len(src_shards),
-        src.mesh.shape,
-        src.partition,
-    )
-    logger.debug(
-        "run_experiment: dst tensor=%s shards=%d mesh_shape=%s partition=%s",
-        dst.name,
-        len(dst_shards),
-        dst.mesh.shape,
-        dst.partition,
-    )
-    for i, (p, s) in enumerate(zip(src.mesh.participants, src_shards)):
+    for pair_i, (s, d) in enumerate(zip(src_list, dst_list)):
         logger.debug(
-            "run_experiment: src_shard[%d] name=%s participant=%s dims=%s",
-            i,
+            "run_experiment: pair[%d] src=%s shards=%d mesh_shape=%s partition=%s",
+            pair_i,
             s.name,
-            p,
-            [(d.name, d.size, d.start, d.end) for d in s.dims],
+            len(s.shards),
+            s.mesh.shape,
+            s.partition,
         )
-    for i, (p, s) in enumerate(zip(dst.mesh.participants, dst_shards)):
         logger.debug(
-            "run_experiment: dst_shard[%d] name=%s participant=%s dims=%s",
-            i,
-            s.name,
-            p,
-            [(d.name, d.size, d.start, d.end) for d in s.dims],
+            "run_experiment: pair[%d] dst=%s shards=%d mesh_shape=%s partition=%s",
+            pair_i,
+            d.name,
+            len(d.shards),
+            d.mesh.shape,
+            d.partition,
         )
+        for i, (p, sh) in enumerate(zip(s.mesh.participants, s.shards)):
+            logger.debug(
+                "run_experiment: pair[%d] src_shard[%d] name=%s participant=%s dims=%s",
+                pair_i,
+                i,
+                sh.name,
+                p,
+                [(dim.name, dim.size, dim.start, dim.end) for dim in sh.dims],
+            )
+        for i, (p, sh) in enumerate(zip(d.mesh.participants, d.shards)):
+            logger.debug(
+                "run_experiment: pair[%d] dst_shard[%d] name=%s participant=%s dims=%s",
+                pair_i,
+                i,
+                sh.name,
+                p,
+                [(dim.name, dim.size, dim.start, dim.end) for dim in sh.dims],
+            )
 
     t0 = time.monotonic()
 
     try:
-        # Create barriers via backend
+        # Create barriers via backend — shared across all pairs.
         barriers = backend.create_barrier(n_total)
 
         # Spawn ALL processes (sources + dests) — they self-coordinate via barrier
         rank = 0
         t_spawn = time.monotonic()
-        logger.debug("run_experiment: spawning %d source clients", len(src_shards))
-        for participant, shard in zip(src.mesh.participants, src_shards):
+        logger.debug("run_experiment: spawning %d source clients", len(src_spawn))
+        for participant, shard, dst_name in src_spawn:
             body = functools.partial(
                 _source_body,
                 barrier=barriers[rank],
                 shard_spec=shard,
                 init_value=init_value,
                 copy_mode=copy_mode,
-                dst_name=dst.name,
+                dst_name=dst_name,
                 selections=selections,
                 n_warmup_rounds=n_warmup_rounds,
                 n_copy_rounds=n_copy_rounds,
                 blocking=blocking,
                 hints=hints,
                 use_wait_all=use_wait_all,
+                use_wait_local=use_wait_local,
             )
             handles.append(backend.spawn_client(cluster_info, participant, body))
             rank += 1
 
-        logger.debug("run_experiment: spawning %d dest clients", len(dst_shards))
-        for participant, shard in zip(dst.mesh.participants, dst_shards):
+        logger.debug("run_experiment: spawning %d dest clients", len(dst_spawn))
+        for participant, shard, src_name in dst_spawn:
             body = functools.partial(
                 _dest_body,
                 barrier=barriers[rank],
                 shard_spec=shard,
-                src_name=src.name,
+                src_name=src_name,
                 copy_mode=copy_mode,
                 value_to_match=init_value,
                 selections=selections,
@@ -474,6 +508,7 @@ def run_experiment(
                 blocking=blocking,
                 hints=hints,
                 use_wait_all=use_wait_all,
+                use_wait_local=use_wait_local,
             )
             handles.append(backend.spawn_client(cluster_info, participant, body))
             rank += 1

@@ -279,6 +279,38 @@ class Client:
         self._client.wait_for_all_copies(copy_op_ids)
         logger.debug("All %d copy operations completed", len(copy_op_ids))
 
+    def wait_local(self, copy_op_id: CopyOperationId) -> None:
+        """
+        Wait for the local NodeAgent to finish executing its part of a copy.
+
+        Unlike ``wait()``, which blocks until the coordinator confirms that
+        **all** nodes have completed, ``wait_local()`` unblocks as soon as
+        the local NodeAgent's workers finish.  The coordinator still
+        synchronises all nodes in the background, but the client does not
+        wait for that global barrier.
+
+        Args:
+            copy_op_id: The copy operation ID returned by ``copy()`` or ``pull()``.
+        """
+        self._client.wait_for_local_copy(copy_op_id)
+        logger.debug("Local copy operation %d completed", copy_op_id)
+
+    def wait_all_local(self, copy_op_ids: List[CopyOperationId]) -> None:
+        """
+        Wait for local execution of all copy operations to complete.
+
+        Batch variant of ``wait_local()`` — unblocks once the local
+        NodeAgent has finished all listed operations, without waiting
+        for the coordinator's global barrier.
+
+        Args:
+            copy_op_ids: List of copy operation IDs to wait on.
+        """
+        if not copy_op_ids:
+            return
+        self._client.wait_for_all_local_copies(copy_op_ids)
+        logger.debug("All %d local copy operations completed", len(copy_op_ids))
+
     def _get_tensor_shard(self, shard_ref: TensorShardRef) -> TensorShard:
         """Get a cached TensorShard, or fetch and cache on first access.
 

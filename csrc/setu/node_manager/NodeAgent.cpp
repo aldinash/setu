@@ -73,8 +73,10 @@ using setu::commons::messages::SubmitCopyRequest;
 using setu::commons::messages::SubmitCopyResponse;
 using setu::commons::messages::SubmitPullRequest;
 using setu::commons::messages::WaitForAllCopiesRequest;
+using setu::commons::messages::WaitForAllLocalCopiesRequest;
 using setu::commons::messages::WaitForCopyRequest;
 using setu::commons::messages::WaitForCopyResponse;
+using setu::commons::messages::WaitForLocalCopyRequest;
 using setu::commons::messages::WaitForShardAllocationRequest;
 using setu::commons::messages::WaitForShardAllocationResponse;
 using setu::commons::utils::Comm;
@@ -182,10 +184,14 @@ NodeAgent::NodeAgent(NodeId node_id, std::size_t port,
                                       RegisterSet::Uniform(1, register_size_));
   }
 
+  auto local_done_endpoint =
+      std::format("inproc://node_{}_local_done", node_id_);
+
   handler_ = std::make_unique<Handler>(node_id_, zmq_context_, port_,
                                        coordinator_endpoint_, executor_queue_,
                                        shard_id_to_tensor_, lock_base_dir_,
-                                       std::move(participant_register_sets));
+                                       std::move(participant_register_sets),
+                                       local_done_endpoint);
   // Build register resolver from workers — captures workers_ by reference,
   // safe because NodeAgent outlives the Executor.
   RegisterResolver register_resolver =
@@ -201,7 +207,8 @@ NodeAgent::NodeAgent(NodeId node_id, std::size_t port,
 
   executor_ = std::make_unique<Executor>(
       node_id_, zmq_context_, coordinator_endpoint_, devices_, executor_queue_,
-      shard_id_to_tensor_, std::move(register_resolver));
+      shard_id_to_tensor_, std::move(register_resolver),
+      local_done_endpoint);
 }
 
 NodeAgent::~NodeAgent() {
@@ -240,7 +247,8 @@ NodeAgent::Handler::Handler(
     Queue<std::pair<CopyOperationId, Plan>>& executor_queue,
     TensorShardsConcurrentMap& shard_id_to_tensor, std::string lock_base_dir,
     std::unordered_map<setu::planner::Participant, setu::planner::RegisterSet>
-        register_sets)
+        register_sets,
+    std::string local_done_endpoint)
     : node_id_(node_id),
       zmq_context_(zmq_context),
       port_(port),
@@ -248,6 +256,7 @@ NodeAgent::Handler::Handler(
       executor_queue_(executor_queue),
       shard_id_to_tensor_(shard_id_to_tensor),
       lock_base_dir_(std::move(lock_base_dir)),
+      local_done_endpoint_(std::move(local_done_endpoint)),
       register_sets_(std::move(register_sets)) {
   InitSockets();
 }
@@ -272,6 +281,12 @@ void NodeAgent::Handler::InitSockets() {
   async_socket_ =
       ZmqHelper::CreateAndConnectSocket(zmq_context_, zmq::socket_type::dealer,
                                         coordinator_endpoint_, async_identity);
+
+  // PAIR socket for receiving local-done notifications from Executor
+  local_done_socket_ =
+      std::make_shared<zmq::socket_t>(*zmq_context_, zmq::socket_type::pair);
+  local_done_socket_->set(zmq::sockopt::linger, 0);
+  local_done_socket_->bind(local_done_endpoint_);
 }
 
 void NodeAgent::Handler::CloseSockets() {
@@ -283,6 +298,9 @@ void NodeAgent::Handler::CloseSockets() {
   }
   if (async_socket_) {
     async_socket_->close();
+  }
+  if (local_done_socket_) {
+    local_done_socket_->close();
   }
 }
 
@@ -326,8 +344,8 @@ void NodeAgent::Handler::Loop() {
   OnboardWithCoordinator();
 
   while (running_) {
-    auto ready =
-        Comm::PollForRead({client_socket_, async_socket_}, kPollTimeoutMs);
+    auto ready = Comm::PollForRead(
+        {client_socket_, async_socket_, local_done_socket_}, kPollTimeoutMs);
 
     for (const auto& socket : ready) {
       if (socket == client_socket_) {
@@ -337,6 +355,8 @@ void NodeAgent::Handler::Loop() {
       } else if (socket == async_socket_) {
         auto message = Comm::Recv<CoordinatorMessage>(async_socket_);
         HandleAsyncCoordinatorMessage(message);
+      } else if (socket == local_done_socket_) {
+        DrainLocalCompletions();
       }
     }
   }
@@ -357,6 +377,10 @@ void NodeAgent::Handler::HandleClientMessage(const Identity& client_identity,
           HandleWaitForCopyRequest(client_identity, msg);
         } else if constexpr (std::is_same_v<T, WaitForAllCopiesRequest>) {
           HandleWaitForAllCopiesRequest(client_identity, msg);
+        } else if constexpr (std::is_same_v<T, WaitForLocalCopyRequest>) {
+          HandleWaitForLocalCopyRequest(client_identity, msg);
+        } else if constexpr (std::is_same_v<T, WaitForAllLocalCopiesRequest>) {
+          HandleWaitForAllLocalCopiesRequest(client_identity, msg);
         } else if constexpr (std::is_same_v<T, GetTensorHandleRequest>) {
           HandleGetTensorHandleRequest(client_identity, msg);
         } else if constexpr (std::is_same_v<T, WaitForShardAllocationRequest>) {
@@ -488,6 +512,73 @@ void NodeAgent::Handler::HandleWaitForAllCopiesRequest(
     Comm::Send<WaitForCopyResponse>(client_socket_, *immediate, response);
   }
   // Otherwise: stored as pending, will be released when all ops resolve
+}
+
+void NodeAgent::Handler::HandleWaitForLocalCopyRequest(
+    const Identity& client_identity, const WaitForLocalCopyRequest& request) {
+  if (!pending_local_copies_.IsBlockerRegistered(request.copy_operation_id)) {
+    LOG_ERROR("WaitForLocalCopy for unknown copy_operation_id: {}",
+              request.copy_operation_id);
+    WaitForCopyResponse response(RequestId{}, ErrorCode::kInvalidArguments);
+    Comm::Send<WaitForCopyResponse>(client_socket_, client_identity, response);
+    return;
+  }
+
+  auto immediate = pending_local_copies_.AddWaiter(
+      Identity{client_identity}, {request.copy_operation_id});
+
+  if (immediate.has_value()) {
+    WaitForCopyResponse response(RequestId{}, ErrorCode::kSuccess);
+    Comm::Send<WaitForCopyResponse>(client_socket_, *immediate, response);
+  }
+}
+
+void NodeAgent::Handler::HandleWaitForAllLocalCopiesRequest(
+    const Identity& client_identity,
+    const WaitForAllLocalCopiesRequest& request) {
+  for (const auto& op_id : request.copy_operation_ids) {
+    if (!pending_local_copies_.IsBlockerRegistered(op_id)) {
+      LOG_ERROR("WaitForAllLocalCopies: unknown copy_operation_id: {}", op_id);
+      WaitForCopyResponse response(RequestId{}, ErrorCode::kInvalidArguments);
+      Comm::Send<WaitForCopyResponse>(client_socket_, client_identity,
+                                      response);
+      return;
+    }
+  }
+
+  std::set<CopyOperationId> blocker_set(request.copy_operation_ids.begin(),
+                                         request.copy_operation_ids.end());
+  auto immediate = pending_local_copies_.AddWaiter(Identity{client_identity},
+                                                    std::move(blocker_set));
+
+  if (immediate.has_value()) {
+    WaitForCopyResponse response(RequestId{}, ErrorCode::kSuccess);
+    Comm::Send<WaitForCopyResponse>(client_socket_, *immediate, response);
+  }
+}
+
+void NodeAgent::Handler::DrainLocalCompletions() {
+  // Drain all available local-done notifications from the PAIR socket.
+  // The socket is polled so at least one message is ready; drain any
+  // additional messages that arrived in the meantime.
+  while (true) {
+    zmq::message_t msg;
+    auto result = local_done_socket_->recv(msg, zmq::recv_flags::dontwait);
+    if (!result.has_value()) {
+      break;  // No more messages
+    }
+
+    ASSERT_VALID_RUNTIME(msg.size() == sizeof(CopyOperationId),
+                         "Unexpected local-done message size: {}", msg.size());
+    CopyOperationId copy_op_id;
+    std::memcpy(&copy_op_id, msg.data(), sizeof(CopyOperationId));
+
+    auto waiters = pending_local_copies_.Resolve(copy_op_id);
+    for (const auto& client_id : waiters) {
+      WaitForCopyResponse response(RequestId{}, ErrorCode::kSuccess);
+      Comm::Send<WaitForCopyResponse>(client_socket_, client_id, response);
+    }
+  }
 }
 
 void NodeAgent::Handler::HandleGetTensorHandleRequest(
@@ -663,6 +754,7 @@ void NodeAgent::Handler::HandleSubmitCopyResponse(
 
   if (response.error_code == ErrorCode::kSuccess) {
     pending_copies_.RegisterBlocker(response.copy_operation_id);
+    pending_local_copies_.RegisterBlocker(response.copy_operation_id);
   }
 
   Comm::Send<SubmitCopyResponse>(client_socket_, *client_identity, response);
@@ -757,14 +849,15 @@ NodeAgent::Executor::Executor(
     const std::string& coordinator_endpoint, const std::vector<Device>& devices,
     Queue<std::pair<CopyOperationId, Plan>>& executor_queue,
     TensorShardsConcurrentMap const& shard_id_to_tensor,
-    RegisterResolver register_resolver)
+    RegisterResolver register_resolver, std::string local_done_endpoint)
     : node_id_(node_id),
       zmq_context_(zmq_context),
       coordinator_endpoint_(coordinator_endpoint),
       devices_(devices),
       executor_queue_(executor_queue),
       shard_id_to_tensor_(shard_id_to_tensor),
-      register_resolver_(std::move(register_resolver)) {
+      register_resolver_(std::move(register_resolver)),
+      local_done_endpoint_(std::move(local_done_endpoint)) {
   InitSockets();
 }
 
@@ -777,6 +870,12 @@ void NodeAgent::Executor::InitSockets() {
   Identity identity = to_string(node_id_) + "_executor";
   async_socket_ = ZmqHelper::CreateAndConnectSocket(
       zmq_context_, zmq::socket_type::dealer, coordinator_endpoint_, identity);
+
+  // PAIR socket for notifying Handler about local execution completions
+  local_done_socket_ =
+      std::make_shared<zmq::socket_t>(*zmq_context_, zmq::socket_type::pair);
+  local_done_socket_->set(zmq::sockopt::linger, 0);
+  local_done_socket_->connect(local_done_endpoint_);
 
   // Connect REQ sockets to each worker's inproc endpoint
   for (const auto& device : devices_) {
@@ -802,6 +901,9 @@ void NodeAgent::Executor::CloseSockets() {
   }
   worker_sockets_.clear();
 
+  if (local_done_socket_) {
+    local_done_socket_->close();
+  }
   if (async_socket_) {
     async_socket_->close();
   }
@@ -865,6 +967,18 @@ void NodeAgent::Executor::Loop() {
       }
 
       auto t_workers_done = std::chrono::steady_clock::now();
+
+      // Notify Handler that local execution is complete — unblocks
+      // wait_local clients before the global coordinator barrier.
+      {
+        zmq::message_t msg(sizeof(CopyOperationId));
+        std::memcpy(msg.data(), &copy_op_id, sizeof(CopyOperationId));
+        auto send_result =
+            local_done_socket_->send(std::move(msg), zmq::send_flags::none);
+        ASSERT_VALID_RUNTIME(send_result.has_value(),
+                             "Failed to send local-done for copy_op_id={}",
+                             copy_op_id);
+      }
 
       // Notify coordinator that execution is complete
       ExecuteResponse response(RequestId{}, copy_op_id, ErrorCode::kSuccess);
