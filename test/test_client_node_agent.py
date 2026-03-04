@@ -93,7 +93,7 @@ def infrastructure():
     node_id = uuid.uuid4()
     spec = ClusterSpec(
         coordinator_port=29000,
-        nodes={node_id: (29100, [DeviceSpec(Device(torch.device("cuda:0")))])},
+        nodes={node_id: ("tcp://*:29100", [DeviceSpec(Device(torch.device("cuda:0")))])},
     )
 
     with SetuTestCluster(spec) as cluster:
@@ -287,8 +287,8 @@ def multi_node_infrastructure():
     spec = ClusterSpec(
         coordinator_port=29200,
         nodes={
-            node_id_0: (29201, [DeviceSpec(Device(torch.device("cuda:0")))]),
-            node_id_1: (29202, [DeviceSpec(Device(torch.device("cuda:1")))]),
+            node_id_0: ("tcp://*:29201", [DeviceSpec(Device(torch.device("cuda:0")))]),
+            node_id_1: ("tcp://*:29202", [DeviceSpec(Device(torch.device("cuda:1")))]),
         },
     )
 

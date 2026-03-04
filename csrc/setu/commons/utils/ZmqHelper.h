@@ -215,15 +215,26 @@ class ZmqHelper : public NonCopyableNonMovable {
    * @param port [in] Port number to bind to
    * @return Created and configured socket
    */
+  /**
+   * @brief Create and bind a ZMQ socket to an arbitrary endpoint string
+   *
+   * Works with any ZMQ transport (tcp://, ipc://, inproc://, etc.).
+   * Automatically configures linger=0 and adds sleep for PUB sockets to allow
+   * subscribers to connect before first message is sent.
+   *
+   * @param context [in] ZMQ context to create socket in
+   * @param socket_type [in] Type of ZMQ socket to create
+   * @param endpoint [in] Endpoint to bind to (e.g., "tcp://host:5555" or
+   *                       "ipc:///tmp/setu/node.sock")
+   * @return Created and configured socket
+   */
   [[nodiscard]] static ZmqSocketPtr CreateAndBindSocket(
       ZmqContextPtr context /*[in]*/, zmq::socket_type socket_type /*[in]*/,
-      std::size_t port /*[in]*/) {
+      const std::string& endpoint /*[in]*/) {
     ASSERT_VALID_POINTER_ARGUMENT(context);
 
     auto socket = std::make_shared<zmq::socket_t>(*context, socket_type);
     socket->set(zmq::sockopt::linger, 0);
-
-    std::string endpoint = std::format("tcp://*:{}", port);
 
     // Retry binding with backoff
     for (std::size_t num_retries = 0; num_retries < kSocketBindRetries;
@@ -248,6 +259,21 @@ class ZmqHelper : public NonCopyableNonMovable {
     }
 
     return socket;
+  }
+
+  /**
+   * @brief Create and bind a ZMQ socket on a TCP port (convenience overload)
+   *
+   * @param context [in] ZMQ context to create socket in
+   * @param socket_type [in] Type of ZMQ socket to create
+   * @param port [in] Port number to bind to
+   * @return Created and configured socket
+   */
+  [[nodiscard]] static ZmqSocketPtr CreateAndBindSocket(
+      ZmqContextPtr context /*[in]*/, zmq::socket_type socket_type /*[in]*/,
+      std::size_t port /*[in]*/) {
+    return CreateAndBindSocket(context, socket_type,
+                               std::format("tcp://*:{}", port));
   }
 
   /**

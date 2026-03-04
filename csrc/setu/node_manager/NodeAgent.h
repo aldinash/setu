@@ -96,7 +96,8 @@ using RegisterResolver = std::function<DevicePtr(const RegisterRef&)>;
 //==============================================================================
 class NodeAgent {
  public:
-  NodeAgent(NodeId node_id, std::size_t port, std::string coordinator_endpoint,
+  NodeAgent(NodeId node_id, std::string client_endpoint,
+            std::string coordinator_endpoint,
             const std::vector<Device>& devices,
             std::string lock_base_dir = GetDefaultLockBaseDir(),
             std::string metrics_endpoint = "",
@@ -123,7 +124,8 @@ class NodeAgent {
   //============================================================================
   struct Handler {
     Handler(NodeId node_id, std::shared_ptr<zmq::context_t> zmq_context,
-            std::size_t port, const std::string& coordinator_endpoint,
+            std::string client_endpoint,
+            const std::string& coordinator_endpoint,
             Queue<std::pair<CopyOperationId, Plan>>& executor_queue,
             TensorShardsConcurrentMap& shard_id_to_tensor,
             std::string lock_base_dir,
@@ -193,7 +195,7 @@ class NodeAgent {
 
     NodeId node_id_;
     std::shared_ptr<zmq::context_t> zmq_context_;
-    std::size_t port_;
+    std::string client_endpoint_;
     std::string coordinator_endpoint_;
     Queue<std::pair<CopyOperationId, Plan>>& executor_queue_;
 
@@ -285,7 +287,7 @@ class NodeAgent {
 
   NodeId node_id_;
 
-  std::size_t port_;
+  std::string client_endpoint_;
   std::string coordinator_endpoint_;
   std::vector<Device> devices_;
 

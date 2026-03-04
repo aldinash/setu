@@ -6,6 +6,8 @@ machine, making this suitable for testing and single-node benchmarks.
 """
 
 import logging
+import os
+import shutil
 import socket
 import time
 import uuid
@@ -119,7 +121,7 @@ def _run_coordinator_process(
 
 def _run_node_agent_process(
     node_id,
-    port,
+    client_endpoint,
     coordinator_endpoint,
     devices,
     ready_event,
@@ -129,12 +131,20 @@ def _run_node_agent_process(
     metrics_endpoint="",
 ):
     """NodeAgent process target. Receives picklable Device objects directly."""
-    _setup_child_logging(log_queue, log_dir=log_dir, label=f"node_agent_{port}")
+    _setup_child_logging(
+        log_queue, log_dir=log_dir, label=f"node_agent_{node_id}"
+    )
+
+    # Ensure the parent directory exists for IPC socket files.
+    if client_endpoint.startswith("ipc://"):
+        sock_path = client_endpoint[len("ipc://"):]
+        os.makedirs(os.path.dirname(sock_path), exist_ok=True)
+
     from setu._node_manager import NodeAgent
 
     agent = NodeAgent(
         node_id=node_id,
-        port=port,
+        client_endpoint=client_endpoint,
         coordinator_endpoint=coordinator_endpoint,
         devices=devices,
         metrics_endpoint=metrics_endpoint,
@@ -375,14 +385,14 @@ class Cluster(ClusterProto):
         ), "Coordinator failed to start"
 
         nodes = []
-        for node_id, (port, device_specs) in self._spec.nodes.items():
+        for node_id, (client_endpoint, device_specs) in self._spec.nodes.items():
             devices = [ds.device for ds in device_specs]
             node_ready = self._ctx.Event()
             node_proc = self._ctx.Process(
                 target=_run_node_agent_process,
                 args=(
                     node_id,
-                    port,
+                    client_endpoint,
                     self._spec.coordinator_endpoint,
                     devices,
                     node_ready,
@@ -401,7 +411,7 @@ class Cluster(ClusterProto):
             nodes.append(
                 NodeInfo(
                     node_id=str(node_id),
-                    node_agent_endpoint=f"tcp://localhost:{port}",
+                    node_agent_endpoint=self._spec.client_endpoint(node_id),
                     devices=devices,
                 )
             )
@@ -434,6 +444,21 @@ class Cluster(ClusterProto):
         if self._metrics_server is not None:
             self._metrics_server.stop()
             self._metrics_server = None
+
+        # Clean up IPC socket directories.
+        self._cleanup_ipc_dirs()
+
+    def _cleanup_ipc_dirs(self) -> None:
+        """Remove directories created for IPC socket files."""
+        dirs_to_remove: set = set()
+        for _, (client_endpoint, _) in self._spec.nodes.items():
+            if client_endpoint.startswith("ipc://"):
+                sock_path = client_endpoint[len("ipc://"):]
+                parent = os.path.dirname(sock_path)
+                if parent:
+                    dirs_to_remove.add(parent)
+        for d in dirs_to_remove:
+            shutil.rmtree(d, ignore_errors=True)
 
     def __enter__(self):
         self.start()

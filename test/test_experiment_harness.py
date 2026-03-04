@@ -39,7 +39,7 @@ def _make_cluster_spec(
             DeviceSpec(Device(torch_device=torch.device("cpu")))
             for _ in range(devices_per_node)
         ]
-        nodes[node_id] = (base_port + 100 + n, device_specs)
+        nodes[node_id] = (f"tcp://*:{base_port + 100 + n}", device_specs)
     return ClusterSpec(coordinator_port=base_port, nodes=nodes)
 
 
@@ -368,7 +368,7 @@ def _make_gpu_cluster_spec(
                 DeviceSpec(Device(torch_device=torch.device(f"cuda:{dev_counter}")))
             )
             dev_counter += 1
-        nodes[node_id] = (base_port + 100 + n, device_specs)
+        nodes[node_id] = (f"tcp://*:{base_port + 100 + n}", device_specs)
     return ClusterSpec(coordinator_port=base_port, nodes=nodes)
 
 
@@ -555,7 +555,7 @@ class TestExperimentRunnerSingleNode:
             DeviceSpec(Device(torch_device=torch.device(f"cuda:{i}")))
             for i in range(self.MIN_GPUS)
         ]
-        nodes = {node_id: (base_port + 100, device_specs)}
+        nodes = {node_id: (f"tcp://*:{base_port + 100}", device_specs)}
         return ClusterSpec(coordinator_port=base_port, nodes=nodes)
 
     def _build_src_dst(self, cluster):

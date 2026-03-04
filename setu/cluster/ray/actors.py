@@ -151,7 +151,7 @@ class NodeAgentActor:
 
         kwargs = dict(
             node_id=self._node_id,
-            port=self._port,
+            client_endpoint=f"tcp://*:{self._port}",
             coordinator_endpoint=self._coordinator_endpoint,
             devices=devices,
             metrics_endpoint=self._metrics_endpoint,

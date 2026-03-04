@@ -143,13 +143,13 @@ struct ProgramLockGuard {
 //==============================================================================
 // NodeAgent Implementation
 //==============================================================================
-NodeAgent::NodeAgent(NodeId node_id, std::size_t port,
+NodeAgent::NodeAgent(NodeId node_id, std::string client_endpoint,
                      std::string coordinator_endpoint,
                      const std::vector<Device>& devices,
                      std::string lock_base_dir, std::string metrics_endpoint,
                      std::size_t register_size)
     : node_id_(node_id),
-      port_(port),
+      client_endpoint_(std::move(client_endpoint)),
       coordinator_endpoint_(std::move(coordinator_endpoint)),
       devices_(devices),
       zmq_context_(std::make_shared<zmq::context_t>()),
@@ -187,11 +187,10 @@ NodeAgent::NodeAgent(NodeId node_id, std::size_t port,
   auto local_done_endpoint =
       std::format("inproc://node_{}_local_done", node_id_);
 
-  handler_ = std::make_unique<Handler>(node_id_, zmq_context_, port_,
-                                       coordinator_endpoint_, executor_queue_,
-                                       shard_id_to_tensor_, lock_base_dir_,
-                                       std::move(participant_register_sets),
-                                       local_done_endpoint);
+  handler_ = std::make_unique<Handler>(
+      node_id_, zmq_context_, client_endpoint_, coordinator_endpoint_,
+      executor_queue_, shard_id_to_tensor_, lock_base_dir_,
+      std::move(participant_register_sets), local_done_endpoint);
   // Build register resolver from workers — captures workers_ by reference,
   // safe because NodeAgent outlives the Executor.
   RegisterResolver register_resolver =
@@ -243,7 +242,7 @@ void NodeAgent::Stop() {
 //==============================================================================
 NodeAgent::Handler::Handler(
     NodeId node_id, std::shared_ptr<zmq::context_t> zmq_context,
-    std::size_t port, const std::string& coordinator_endpoint,
+    std::string client_endpoint, const std::string& coordinator_endpoint,
     Queue<std::pair<CopyOperationId, Plan>>& executor_queue,
     TensorShardsConcurrentMap& shard_id_to_tensor, std::string lock_base_dir,
     std::unordered_map<setu::planner::Participant, setu::planner::RegisterSet>
@@ -251,7 +250,7 @@ NodeAgent::Handler::Handler(
     std::string local_done_endpoint)
     : node_id_(node_id),
       zmq_context_(zmq_context),
-      port_(port),
+      client_endpoint_(std::move(client_endpoint)),
       coordinator_endpoint_(coordinator_endpoint),
       executor_queue_(executor_queue),
       shard_id_to_tensor_(shard_id_to_tensor),
@@ -268,7 +267,7 @@ NodeAgent::Handler::~Handler() {
 
 void NodeAgent::Handler::InitSockets() {
   client_socket_ = ZmqHelper::CreateAndBindSocket(
-      zmq_context_, zmq::socket_type::router, port_);
+      zmq_context_, zmq::socket_type::router, client_endpoint_);
 
   // REQ socket for sync request-response with coordinator
   Identity sync_identity = to_string(node_id_) + "_req";

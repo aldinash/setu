@@ -1,7 +1,7 @@
 _type: setu.cluster.ray.info.RayClusterInfo
-coordinator_endpoint: tcp://130.207.125.88:58601
-metrics_endpoint: tcp://130.207.125.88:33969
-metrics_http_url: http://localhost:56159
+coordinator_endpoint: tcp://130.207.125.88:37431
+metrics_endpoint: tcp://130.207.125.88:43479
+metrics_http_url: http://localhost:41337
 nodes:
 - devices:
   - index: 0
@@ -12,7 +12,7 @@ nodes:
     type: cuda
   - index: 3
     type: cuda
-  node_agent_endpoint: tcp://130.207.125.88:58735
-  node_id: 46c6b191-0286-4234-bf54-4da18c4e98d6
-  ray_node_id: 06a97cd4b0efdfdac48628b01ba091c0517ca6d2f3a1ead048174970
-ray_address: 130.207.125.88:39893
+  node_agent_endpoint: tcp://130.207.125.88:53193
+  node_id: 0cca15a4-bfa9-420d-aa18-8d118776b135
+  ray_node_id: 64e557907c33a89335b4df0f0343efa79e67e12040d2cb276af2667e
+ray_address: 130.207.125.88:38749

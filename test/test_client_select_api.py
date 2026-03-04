@@ -56,7 +56,7 @@ def _run_node_agent(
 
     node_agent = NodeAgent(
         node_id=node_id,
-        port=port,
+        client_endpoint=f"tcp://*:{port}",
         coordinator_endpoint=coordinator_endpoint,
         devices=devices,
     )

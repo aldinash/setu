@@ -27,7 +27,7 @@ def infrastructure():
     node_id = uuid.uuid4()
     spec = ClusterSpec(
         coordinator_port=29300,
-        nodes={node_id: (29301, [DeviceSpec(Device(torch.device("cuda:0")))])},
+        nodes={node_id: ("tcp://*:29301", [DeviceSpec(Device(torch.device("cuda:0")))])},
     )
 
     with SetuTestCluster(spec) as cluster:

@@ -92,8 +92,8 @@ def test_shortest_path_optim_e2e():
     spec = ClusterSpec(
         coordinator_port=29510,
         nodes={
-            n0_id: (29610, n0_device_specs),
-            n1_id: (29611, n1_device_specs),
+            n0_id: ("tcp://*:29610", n0_device_specs),
+            n1_id: ("tcp://*:29611", n1_device_specs),
         },
         topology=topo,
     )

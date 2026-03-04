@@ -54,7 +54,7 @@ def test_multi_client_pull_same_device():
 
     spec = ClusterSpec(
         coordinator_port=29500,
-        nodes={node_id: (29600, [DeviceSpec(Device(torch.device("cuda:0")))])},
+        nodes={node_id: ("tcp://*:29600", [DeviceSpec(Device(torch.device("cuda:0")))])},
     )
 
     with SetuTestCluster(spec) as cluster:
@@ -154,7 +154,7 @@ def test_multi_client_pull_multi_device():
     devs = [Device(torch.device(f"cuda:{i}")) for i in range(4)]
     spec = ClusterSpec(
         coordinator_port=29501,
-        nodes={node_id: (29601, [DeviceSpec(d) for d in devs])},
+        nodes={node_id: ("tcp://*:29601", [DeviceSpec(d) for d in devs])},
     )
 
     with SetuTestCluster(spec) as cluster:
